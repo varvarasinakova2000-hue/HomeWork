@@ -6,7 +6,7 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 from lark import Lark, Transformer
-from lark.exceptions import UnexpectedInput, VisitError
+from lark.exceptions import UnexpectedInput, UnexpectedToken, VisitError
 
 
 class ConfigurationError(ValueError):
@@ -25,6 +25,7 @@ class XmlBuilder(Transformer):
     """Вычисляет объявления по порядку и строит дерево XML."""
 
     def __init__(self):
+        """Создаёт таблицу констант для одного входного файла."""
         super().__init__()
         self.constants = {}
 
@@ -94,19 +95,26 @@ class XmlBuilder(Transformer):
         return node
 
 
+def syntax_error(source, error):
+    """Формирует сообщение с позицией и фрагментом исходного текста."""
+    if isinstance(error, UnexpectedToken) and error.token.type == "$END":
+        line = source.count("\n") + 1
+        column = len(source.rsplit("\n", 1)[-1]) + 1
+        context = "\nНеожиданный конец файла."
+    else:
+        line, column = error.line, error.column
+        context = "\n" + error.get_context(source).rstrip()
+    return ConfigurationError(
+        f"Синтаксическая ошибка. Строка {line}, столбец {column}.{context}"
+    )
+
+
 def translate(source):
     """Преобразует исходный текст в XML с объявлением UTF-8."""
     try:
         root = XmlBuilder().transform(PARSER.parse(source))
     except UnexpectedInput as error:
-        line = source.count("\n") + 1
-        column = len(source.rsplit("\n", 1)[-1]) + 1
-        if getattr(error, "token", None) is None or error.token.type != "$END":
-            line, column = error.line, error.column
-        raise ConfigurationError(
-            f"Синтаксическая ошибка. Строка {line}, столбец {column}.\n"
-            f"{error.get_context(source).rstrip()}"
-        ) from None
+        raise syntax_error(source, error) from None
     except VisitError as error:
         if isinstance(error.orig_exc, ConfigurationError):
             raise error.orig_exc from None

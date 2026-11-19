@@ -20,6 +20,11 @@ class TranslatorTests(unittest.TestCase):
         root = ET.fromstring(translate(source))
         self.assertEqual(root.findtext("string"), source[1:-1])
 
+    def test_number_pattern(self):
+        """Сохраняет десятичные цифры из Юникода."""
+        root = ET.fromstring(translate("١٢.٥"))
+        self.assertEqual(root.findtext("number"), "١٢.٥")
+
     def test_empty_values(self):
         """Распознаёт пустую строку, массив и словарь."""
         root = ET.fromstring(translate("({ '', ({}), table() })"))
@@ -76,6 +81,11 @@ class TranslatorTests(unittest.TestCase):
         translate("def A := 1. $A$")
         with self.assertRaisesRegex(ConfigurationError, "не объявлена"):
             translate("$A$")
+
+    def test_end_of_input(self):
+        """Указывает позицию конца файла после последнего перевода строки."""
+        with self.assertRaisesRegex(ConfigurationError, "Строка 2, столбец 1"):
+            translate("table(A =>\n")
 
     def test_invalid_xml_character(self):
         """Сообщает об управляющем символе внутри строки."""
