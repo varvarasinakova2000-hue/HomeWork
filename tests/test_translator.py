@@ -1,5 +1,6 @@
 """Проверки грамматики, вложенности и вычисления констант."""
 
+import sys
 import unittest
 from xml.etree import ElementTree as ET
 
@@ -29,9 +30,10 @@ class TranslatorTests(unittest.TestCase):
         """Распознаёт пустую строку, массив и словарь."""
         root = ET.fromstring(translate("({ '', ({}), table() })"))
         items = root.findall("array/item")
-        self.assertEqual([item[0].tag for item in items],
-                         ["string", "array", "table"])
-        self.assertTrue(all(len(item[0]) == 0 for item in items))
+        self.assertEqual(
+            [item[0].tag for item in items], ["string", "array", "table"]
+        )
+        self.assertFalse(any(len(item[0]) for item in items))
         self.assertEqual(items[0].findtext("string"), "")
 
     def test_nested_values(self):
@@ -54,8 +56,27 @@ class TranslatorTests(unittest.TestCase):
         )
         root = ET.fromstring(translate(source))
         entries = root.findall("array/item/array/item/table/entry")
-        self.assertEqual([(e.get("name"), e[0].text) for e in entries],
-                         [("N", "2.5"), ("S", "x")] * 2)
+        self.assertEqual(
+            [(entry.get("name"), entry[0].text) for entry in entries],
+            [("N", "2.5"), ("S", "x")] * 2,
+        )
+
+    def test_comment_between_keyword_and_name(self):
+        """Разрешает комментарий между ключевым словом и именем."""
+        root = ET.fromstring(translate("def/* пояснение */A := 2. $A$"))
+        self.assertEqual(root.findtext("number"), "2.")
+
+    def test_deeply_nested_values(self):
+        """Преобразует массивы с глубокой вложенностью."""
+        depth = 400
+        root = ET.fromstring(translate("({" * depth + "1." + "})" * depth))
+        self.assertEqual(len(list(root.iter("array"))), depth)
+
+    def test_depth_diagnostic(self):
+        """Сообщает о превышении глубины, поддерживаемой записью XML."""
+        depth = sys.getrecursionlimit()
+        with self.assertRaisesRegex(ConfigurationError, "глубина вложенности"):
+            translate("({" * depth + "1." + "})" * depth)
 
     def test_syntax_errors(self):
         """Отвергает повреждённые конструкции с координатами."""
@@ -63,7 +84,7 @@ class TranslatorTests(unittest.TestCase):
             "", "12", "-1.0", "1.0e2", "table(invalid => 1.)",
             "({1. 2.})", "table(A => 1.,)", "'строка",
             "/* комментарий", "def A = 1. $A$", "$A", "table(A =>",
-            "1. 2.",
+            "1. 2.", "defA := 1. $A$",
         )
         for source in cases:
             with self.subTest(source=source):
@@ -88,6 +109,8 @@ class TranslatorTests(unittest.TestCase):
             translate("table(A =>\n")
 
     def test_invalid_xml_character(self):
-        """Сообщает об управляющем символе внутри строки."""
-        with self.assertRaisesRegex(ConfigurationError, "символ"):
-            translate("'\x01'")
+        """Сообщает о символах, которые запрещены внутри строки XML."""
+        for character in ("\x01", "\ud800", "\uffff"):
+            with self.subTest(character=character):
+                with self.assertRaisesRegex(ConfigurationError, "символ"):
+                    translate(f"'{character}'")

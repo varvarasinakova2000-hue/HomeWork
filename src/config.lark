@@ -1,5 +1,5 @@
 start: declaration* value
-declaration: "def" NAME ":=" value
+declaration: _DEF NAME ":=" value
 
 ?value: NUMBER -> number
       | STRING -> string
@@ -11,6 +11,7 @@ array: "({" [value ("," value)*] "})"
 table: "table" "(" [entry ("," entry)*] ")"
 entry: NAME "=>" value
 
+_DEF: /def(?![_a-zA-Z0-9])/
 NAME: /[_A-Z][_a-zA-Z0-9]*/
 NUMBER: /\d+\.\d*/
 STRING: /'[^'\r\n]*'/

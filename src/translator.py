@@ -5,8 +5,9 @@ from copy import deepcopy
 from pathlib import Path
 from xml.etree import ElementTree as ET
 
-from lark import Lark, Transformer
+from lark import Lark
 from lark.exceptions import UnexpectedInput, UnexpectedToken, VisitError
+from lark.visitors import Transformer_NonRecursive
 
 
 class ConfigurationError(ValueError):
@@ -18,10 +19,13 @@ PARSER = Lark.open(
     parser="lalr",
     maybe_placeholders=False,
 )
-INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+INVALID_XML = re.compile(
+    r"[\x00-\x08\x0b\x0c\x0e-\x1f\ud800-\udfff\ufffe\uffff]"
+)
+DEPTH_ERROR = "Слишком большая глубина вложенности для записи XML."
 
 
-class XmlBuilder(Transformer):
+class XmlBuilder(Transformer_NonRecursive):
     """Вычисляет объявления по порядку и строит дерево XML."""
 
     def __init__(self):
@@ -113,11 +117,16 @@ def translate(source):
     """Преобразует исходный текст в XML с объявлением UTF-8."""
     try:
         root = XmlBuilder().transform(PARSER.parse(source))
+        ET.indent(root, space="  ")
+        xml = ET.tostring(root, encoding="utf-8", xml_declaration=True)
     except UnexpectedInput as error:
         raise syntax_error(source, error) from None
     except VisitError as error:
         if isinstance(error.orig_exc, ConfigurationError):
             raise error.orig_exc from None
+        if isinstance(error.orig_exc, RecursionError):
+            raise ConfigurationError(DEPTH_ERROR) from None
         raise
-    ET.indent(root, space="  ")
-    return ET.tostring(root, encoding="utf-8", xml_declaration=True) + b"\n"
+    except RecursionError:
+        raise ConfigurationError(DEPTH_ERROR) from None
+    return xml + b"\n"
