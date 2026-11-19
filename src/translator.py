@@ -1,0 +1,115 @@
+"""Разбор учебного языка и преобразование конфигурации в XML."""
+
+import re
+from copy import deepcopy
+from pathlib import Path
+from xml.etree import ElementTree as ET
+
+from lark import Lark, Transformer
+from lark.exceptions import UnexpectedInput, VisitError
+
+
+class ConfigurationError(ValueError):
+    """Ошибка синтаксиса или вычисления константы."""
+
+
+PARSER = Lark.open(
+    Path(__file__).with_name("config.lark"),
+    parser="lalr",
+    maybe_placeholders=False,
+)
+INVALID_XML = re.compile(r"[\x00-\x08\x0b\x0c\x0e-\x1f\ufffe\uffff]")
+
+
+class XmlBuilder(Transformer):
+    """Вычисляет объявления по порядку и строит дерево XML."""
+
+    def __init__(self):
+        super().__init__()
+        self.constants = {}
+
+    def start(self, children):
+        """Помещает итоговое значение в корневой элемент."""
+        root = ET.Element("config")
+        root.append(children[-1])
+        return root
+
+    def declaration(self, children):
+        """Сохраняет вычисленное значение константы."""
+        name, value = children
+        if name in self.constants:
+            raise ConfigurationError(
+                f"Строка {name.line}, столбец {name.column}. "
+                f"Константа {name} уже объявлена."
+            )
+        self.constants[name] = value
+
+    def reference(self, children):
+        """Возвращает независимую копию значения константы."""
+        (name,) = children
+        if name not in self.constants:
+            raise ConfigurationError(
+                f"Строка {name.line}, столбец {name.column}. "
+                f"Константа {name} не объявлена."
+            )
+        return deepcopy(self.constants[name])
+
+    def number(self, children):
+        """Сохраняет число в исходной записи."""
+        node = ET.Element("number")
+        node.text = str(children[0])
+        return node
+
+    def string(self, children):
+        """Убирает кавычки и проверяет допустимость символов в XML."""
+        (token,) = children
+        value = token[1:-1]
+        if INVALID_XML.search(value):
+            raise ConfigurationError(
+                f"Строка {token.line}, столбец {token.column}. "
+                "В строковом значении есть недопустимый для XML символ."
+            )
+        node = ET.Element("string")
+        node.text = value
+        return node
+
+    def array(self, children):
+        """Добавляет элементы массива в исходном порядке."""
+        node = ET.Element("array")
+        for value in children:
+            ET.SubElement(node, "item").append(value)
+        return node
+
+    def table(self, children):
+        """Добавляет записи словаря в исходном порядке."""
+        node = ET.Element("table")
+        node.extend(children)
+        return node
+
+    def entry(self, children):
+        """Записывает имя ключа в атрибут name."""
+        name, value = children
+        node = ET.Element("entry", name=str(name))
+        node.append(value)
+        return node
+
+
+def translate(source):
+    """Преобразует исходный текст в XML с объявлением UTF-8."""
+    try:
+        root = XmlBuilder().transform(PARSER.parse(source))
+    except UnexpectedInput as error:
+        line = source.count("\n") + 1
+        column = len(source.rsplit("\n", 1)[-1]) + 1
+        if getattr(error, "token", None) is None or error.token.type != "$END":
+            line, column = error.line, error.column
+        raise ConfigurationError(
+            f"Синтаксическая ошибка. Строка {line}, столбец {column}.\n"
+            f"{error.get_context(source).rstrip()}"
+        ) from None
+    except VisitError as error:
+        if isinstance(error.orig_exc, ConfigurationError):
+            raise error.orig_exc from None
+        raise
+    ET.indent(root, space="  ")
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True) + b"\n"

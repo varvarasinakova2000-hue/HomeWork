@@ -1,0 +1,21 @@
+start: declaration* value
+declaration: "def" NAME ":=" value
+
+?value: NUMBER -> number
+      | STRING -> string
+      | array
+      | table
+      | "$" NAME "$" -> reference
+
+array: "({" [value ("," value)*] "})"
+table: "table" "(" [entry ("," entry)*] ")"
+entry: NAME "=>" value
+
+NAME: /[_A-Z][_a-zA-Z0-9]*/
+NUMBER: /[0-9]+\.[0-9]*/
+STRING: /'[^'\r\n]*'/
+COMMENT: /\/\*(?s:.*?)\*\//
+
+%import common.WS
+%ignore WS
+%ignore COMMENT
